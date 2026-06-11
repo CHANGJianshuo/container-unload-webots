@@ -73,6 +73,13 @@ class Rig:
         self.vacuum = self.robot.getDevice("vacuum")
         self.vacuum.enablePresence(self.dt)
 
+        try:
+            from cnn_detect import CartonDetector
+            self.cnn = CartonDetector()
+        except Exception as exc:
+            print(f"[cnn] unavailable ({exc}), using depth clustering")
+            self.cnn = None
+
         self.step()
 
     # ---------------- primitives ----------------
@@ -182,7 +189,8 @@ class Rig:
 
         w, h = self.depth.getWidth(), self.depth.getHeight()
         d = np.array(self.depth.getRangeImage(), dtype=np.float32).reshape(h, w)
-        self.rgb.saveImage(os.path.join(os.path.dirname(__file__), "scan.png"), 90)
+        bgr = np.frombuffer(self.rgb.getImage(), np.uint8).reshape(h, w, 4)[:, :, :3].copy()
+        self._scan_id = getattr(self, "_scan_id", -1) + 1
         self.depth.disable()
         self.rgb.disable()
 
@@ -191,13 +199,42 @@ class Rig:
         fy = fx
         cx, cy = w / 2.0, h / 2.0
 
+        cam_world = np.array([*self.pos(), ROBOT_Z]) + np.array([0.26, 0.0, 0.40])
+
+        if self.cnn is not None:
+            dets = self.cnn.detect(bgr)
+            try:
+                import cv2
+                from cnn_detect import draw
+                cv2.imwrite(os.path.join(os.path.dirname(__file__),
+                                         f"scan_{self._scan_id}.png"), draw(bgr, dets))
+            except Exception:
+                pass
+            boxes = []
+            for mask, (u, v), score in dets:
+                md = d[mask]
+                md = md[np.isfinite(md) & (md > 0.2) & (md < 7.5)]
+                if len(md) < 30:
+                    continue
+                dm = float(np.median(md))
+                X = cam_world[0] + dm + BOX / 2
+                Y = cam_world[1] - (u - cx) * dm / fx
+                Z = cam_world[2] - (v - cy) * dm / fy
+                if (DETECT_X[0] < X < DETECT_X[1] and DETECT_Y[0] < Y < DETECT_Y[1]
+                        and DETECT_Z[0] < Z < DETECT_Z[1]):
+                    boxes.append(np.array([X, Y, Z]))
+            if boxes:
+                boxes.sort(key=lambda b: (-b[2], b[1]))
+                return boxes
+            print("  [cnn] nothing usable, falling back to depth clustering")
+
+        # ---- depth-clustering fallback ----
         # subsample, build world points (camera at +0.26,+0.40 of robot, looks +x)
         stride = 4
         vs, us = np.mgrid[0:h:stride, 0:w:stride]
         dd = d[::stride, ::stride]
         valid = np.isfinite(dd) & (dd > 0.2) & (dd < 7.5)
 
-        cam_world = np.array([*self.pos(), ROBOT_Z]) + np.array([0.26, 0.0, 0.40])
         X = cam_world[0] + dd
         Y = cam_world[1] - (us - cx) * dd / fx
         Z = cam_world[2] - (vs - cy) * dd / fy
