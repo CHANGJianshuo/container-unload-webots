@@ -1,6 +1,8 @@
 """UR10e kinematics built from the exact joint chain of the Webots proto.
 
-Chain extracted from UR10e.proto (translation == anchor for every joint):
+Chain extracted from UR10e.proto (translation == anchor for every joint;
+links 2 and 4 carry a fixed Ry(90deg) mounting rotation, so q=0 is the real-UR
+"stretched horizontal" pose — verified against supervisor ground truth to 5mm):
     J1 axis z, t=(0, 0,      0.181)
     J2 axis y, t=(0, 0.176,  0)
     J3 axis y, t=(0,-0.137,  0.613)
@@ -20,13 +22,14 @@ optimizer.
 """
 import numpy as np
 
+# (axis, translation, fixed link rotation about y after the joint)
 CHAIN = [
-    ("z", np.array([0.0, 0.0, 0.181])),
-    ("y", np.array([0.0, 0.176, 0.0])),
-    ("y", np.array([0.0, -0.137, 0.613])),
-    ("y", np.array([0.0, 0.0, 0.571])),
-    ("z", np.array([0.0, 0.135, 0.0])),
-    ("y", np.array([0.0, 0.0, 0.12])),
+    ("z", np.array([0.0, 0.0, 0.181]), 0.0),
+    ("y", np.array([0.0, 0.176, 0.0]), 1.570796),
+    ("y", np.array([0.0, -0.137, 0.613]), 0.0),
+    ("y", np.array([0.0, 0.0, 0.571]), 1.570796),
+    ("z", np.array([0.0, 0.135, 0.0]), 0.0),
+    ("y", np.array([0.0, 0.0, 0.12]), 0.0),
 ]
 CUP_LEN = 0.05
 TOOL_T = np.array([0.0, 0.12 + CUP_LEN, 0.0])   # TCP at the cup face
@@ -54,13 +57,31 @@ def _rot(axis, q):
     return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
 
 
+def chain_points(q):
+    """Positions of every joint origin + TCP in the arm base frame (8 x 3).
+    Used for cheap collision sanity checks on IK solutions."""
+    R = np.eye(3)
+    p = np.zeros(3)
+    pts = [p.copy()]
+    for (axis, t, fixed), qi in zip(CHAIN, q):
+        p = p + R @ t
+        pts.append(p.copy())
+        R = R @ _rot(axis, qi)
+        if fixed:
+            R = R @ _rot("y", fixed)
+    pts.append(p + R @ TOOL_T)
+    return np.array(pts)
+
+
 def fk(q):
     """6 joint angles -> (tcp_position, tool_direction) in arm base frame."""
     R = np.eye(3)
     p = np.zeros(3)
-    for (axis, t), qi in zip(CHAIN, q):
+    for (axis, t, fixed), qi in zip(CHAIN, q):
         p = p + R @ t
         R = R @ _rot(axis, qi)
+        if fixed:
+            R = R @ _rot("y", fixed)
     tcp = p + R @ TOOL_T
     return tcp, R @ TOOL_DIR_LOCAL
 
@@ -111,25 +132,28 @@ def ik(target_pos, target_dir, seed=None, iters=120, tol=1e-4, damping=1e-3):
     return None
 
 
-def solve(target_pos, target_dir, seeds=None):
-    """Try several seeds; return first solution."""
+DEFAULT_SEEDS = [
+    [0, -1.2, 1.8, -0.6, 1.57, 0],     # forward, elbow up
+    [0, -0.6, 1.2, -0.6, 1.57, 0],
+    [3.0, -1.2, 1.8, -0.6, 1.57, 0],   # backward
+    [-3.0, -1.2, 1.8, -0.6, 1.57, 0],  # backward, other pan
+    [1.57, -1.2, 1.8, -0.6, 1.57, 0],  # sideways
+    [0, -1.6, 2.4, -0.8, 1.57, 0],
+]
+
+
+def solve(target_pos, target_dir, seeds=None, validate=None):
+    """Try seeds in order; return the first solution that passes `validate`."""
     if seeds is None:
-        seeds = [
-            [0, -1.2, 1.8, -0.6, 1.57, 0],     # forward, elbow up
-            [0, -0.6, 1.2, -0.6, 1.57, 0],
-            [3.0, -1.2, 1.8, -0.6, 1.57, 0],   # backward
-            [-3.0, -1.2, 1.8, -0.6, 1.57, 0],
-            [1.57, -1.2, 1.8, -0.6, 1.57, 0],  # sideways
-            [0, -1.6, 2.4, -0.8, 1.57, 0],
-        ]
+        seeds = DEFAULT_SEEDS
     for s in seeds:
         q = ik(target_pos, target_dir, seed=s)
-        if q is not None:
+        if q is not None and (validate is None or validate(q)):
             return q
     rng = np.random.default_rng(1)
-    for _ in range(10):  # random restarts as a fallback
+    for _ in range(15):  # random restarts as a fallback
         q = ik(target_pos, target_dir, seed=rng.uniform(-2.5, 2.5, 6))
-        if q is not None:
+        if q is not None and (validate is None or validate(q)):
             return q
     return None
 

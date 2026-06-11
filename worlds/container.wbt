@@ -219,7 +219,7 @@ DEF RIG Robot {
       name "arm"
       staticBase FALSE
       toolSlot [
-        VacuumGripper {
+        DEF VAC VacuumGripper {
           name "vacuum"
           rotation 1 0 0 -1.5708
           children [

@@ -27,14 +27,15 @@ DETECT_Z = (0.05, 1.0)
 PALLET_TOP = 0.14
 SLOT_X = -1.05
 SLOT_YS = [-0.27, 0.0, 0.27]
-PLACE_STOP_X = -0.55
+PLACE_STOP_X = -0.38   # chassis tail just clears the pallet edge
 RELEASE_GAP = 0.015
 
 ARM_OFFSET = np.array([-0.08, 0.0, 0.045])   # arm base in robot frame
 ROBOT_Z = 0.103
 
-TUCK = [0.0, -2.1, 2.4, -0.3, 1.57, 0.0]
-CARRY = [0.0, -1.5, 2.2, -0.7, 1.57, 0.0]
+# FK-verified compact fold: out of the camera frustum, inside the footprint,
+# reachable from both the carry pose and the spawn pose
+TUCK = [0.0, -1.6, -2.9, -1.5, 1.57, 0.0]
 
 V_MAX, VY_MAX = 0.7, 0.45
 NAV_TOL = 0.03
@@ -140,14 +141,30 @@ class Rig:
             print(f"[arm] timeout, err={np.max(np.abs(self.arm_joints() - np.asarray(q))):.3f}")
         return done
 
-    def tcp_target(self, world_pos, direction, seeds=None):
-        """World-frame TCP target -> joint solution (heading assumed ~0)."""
+    def tcp_target(self, world_pos, direction, x_max_world=None):
+        """World-frame TCP target -> joint solution (heading assumed ~0).
+
+        Solutions are filtered: no chain point below the floor, and no joint
+        (except wrist/TCP) past `x_max_world` (e.g. the carton face plane).
+        The current configuration is the first IK seed for path continuity.
+        """
         base_world = np.array([*self.pos(), ROBOT_Z]) + ARM_OFFSET
         local = np.asarray(world_pos, float) - base_world
-        return urk.solve(local, direction, seeds=seeds)
+        x_max_local = None if x_max_world is None else x_max_world - base_world[0]
 
-    def arm_to(self, world_pos, direction, speed=1.2, seeds=None):
-        q = self.tcp_target(world_pos, direction, seeds)
+        def ok(q):
+            pts = urk.chain_points(q)
+            if pts[:, 2].min() < -0.20:           # floor is at -0.251
+                return False
+            if x_max_local is not None and pts[:6, 0].max() > x_max_local:
+                return False
+            return True
+
+        seeds = [self.arm_joints().tolist()] + urk.DEFAULT_SEEDS
+        return urk.solve(local, direction, seeds=seeds, validate=ok)
+
+    def arm_to(self, world_pos, direction, speed=1.2, x_max_world=None):
+        q = self.tcp_target(world_pos, direction, x_max_world)
         if q is None:
             base_world = np.array([*self.pos(), ROBOT_Z]) + ARM_OFFSET
             local = np.asarray(world_pos, float) - base_world
@@ -221,13 +238,18 @@ class Rig:
         print(f"  pick box at {np.round(box, 3)}")
         self.nav(face_x - 0.85, box[1])
 
+        gate = face_x - 0.04
+        ready = [face_x - 0.50, box[1], box[2] + 0.25]
+        if not self.arm_to(ready, [1, 0, 0], x_max_world=gate):
+            self.arm_goto(TUCK)
+            return False
         pre = [face_x - 0.12, box[1], box[2]]
-        if not self.arm_to(pre, [1, 0, 0]):
+        if not self.arm_to(pre, [1, 0, 0], speed=0.8, x_max_world=gate):
             self.arm_goto(TUCK)
             return False
         self.vacuum.turnOn()   # suction live during the push (like a real system)
         push = [face_x + 0.015, box[1], box[2]]
-        if not self.arm_to(push, [1, 0, 0], speed=0.4):
+        if not self.arm_to(push, [1, 0, 0], speed=0.4, x_max_world=gate):
             self.vacuum.turnOff()
             self.arm_goto(TUCK)
             return False
@@ -251,7 +273,9 @@ class Rig:
         print("  suction ON")
 
         self.arm_to([face_x - 0.35, box[1], box[2] + 0.03], [1, 0, 0], speed=0.8)
-        self.arm_goto(CARRY, speed=0.9)
+        rp = self.pos()  # carry pose: box held high in front (clears the mast)
+        carry = [rp[0] + ARM_OFFSET[0] + 0.45, rp[1], ROBOT_Z + ARM_OFFSET[2] + 0.75]
+        self.arm_to(carry, [1, 0, 0], speed=0.9)
         return True
 
     def place(self, slot_idx):
@@ -260,22 +284,42 @@ class Rig:
         sz = PALLET_TOP + layer * (BOX + 0.003) + BOX / 2 + RELEASE_GAP
         print(f"  place slot {slot_idx} (layer {layer}, y={sy})")
 
-        self.nav(PLACE_STOP_X, sy)
-        above = [SLOT_X, sy, sz + 0.18]
+        self.nav(PLACE_STOP_X, sy, timeout=60.0)
+
+        # swing the held box over the top: pure shoulder-pan rotation at height,
+        # so the box arcs well above the mast and chassis
+        q = self.arm_joints()
+        q_swing = q.copy()
+        q_swing[0] = q[0] + np.pi if q[0] < 0.5 else q[0] - np.pi
+        if not self.arm_goto(q_swing, speed=0.8, timeout=10.0):
+            print("  swing blocked, releasing here")
+            self.vacuum.turnOff()
+            return False
+
+        above = [SLOT_X, sy, sz + 0.20]
         if not self.arm_to(above, [0, 0, -1]):
-            print("  place IK failed, releasing forward")
+            print("  place IK failed, releasing here")
             self.vacuum.turnOff()
             return False
         self.arm_to([SLOT_X, sy, sz], [0, 0, -1], speed=0.35)
         self.vacuum.turnOff()
         self.step(int(600 / self.dt))
         self.arm_to(above, [0, 0, -1], speed=0.8)
-        self.arm_goto(TUCK, speed=0.9)
+
+        # swing the empty arm back to the front, still at height
+        q = self.arm_joints()
+        q_back = q.copy()
+        q_back[0] = q[0] - np.pi if q[0] > 0.5 else q[0] + np.pi
+        self.arm_goto(q_back, speed=0.9, timeout=10.0)
         return True
 
     def calibrate_tcp(self):
         """Compare FK prediction against the actual vacuum node position."""
-        node = self.robot.getFromDevice(self.vacuum)
+        try:
+            node = self.robot.getFromDef("VAC")
+        except Exception as exc:
+            print(f"[calib] skipped: {exc}")
+            return
         if node is None:
             print("[calib] vacuum node not accessible")
             return
@@ -287,15 +331,47 @@ class Rig:
         print(f"[calib] vacuum node pred={np.round(pred, 3)} "
               f"actual={np.round(actual, 3)} err={np.linalg.norm(pred - actual)*1000:.0f}mm")
 
+    def probe_signs(self):
+        """Empirically determine each joint's rotation sign: move one joint
+        at a time, compare the actual vacuum node position with FK at +q/-q."""
+        node = self.robot.getFromDef("VAC")
+        base_world = np.array([*self.pos(), ROBOT_Z]) + ARM_OFFSET
+
+        def node_pred(q):
+            tcp, tool_dir = urk.fk(q)
+            return base_world + tcp - tool_dir * urk.CUP_LEN
+
+        zero = np.zeros(6)
+        self.arm_goto(zero, timeout=12.0)
+        actual0 = np.array(node.getPosition())
+        print(f"[probe] zero pose: pred={np.round(node_pred(zero),3)} actual={np.round(actual0,3)} "
+              f"err={np.linalg.norm(node_pred(zero)-actual0)*1000:.0f}mm")
+
+        for i in range(6):
+            q = zero.copy(); q[i] = 0.5
+            self.arm_goto(q, timeout=12.0)
+            actual = np.array(node.getPosition())
+            ep = np.linalg.norm(node_pred(q) - actual)
+            qm = zero.copy(); qm[i] = -0.5
+            em = np.linalg.norm(node_pred(qm) - actual)
+            verdict = "+" if ep < em else "-"
+            print(f"[probe] joint{i+1} ({urk.JOINT_NAMES[i]}): "
+                  f"err(+)={ep*1000:.0f}mm err(-)={em*1000:.0f}mm -> sign {verdict}")
+            self.arm_goto(zero, timeout=12.0)
+        sys.exit(0)
+
     # ---------------- mission ----------------
-    def run(self, max_cycles=6):
+    def run(self, max_cycles=8):
         print("[rig] start")
+        if os.environ.get("PROBE"):
+            self.probe_signs()
         self.arm_goto(TUCK)
         self.calibrate_tcp()
         placed = 0
         for cycle in range(max_cycles):
             print(f"--- cycle {cycle + 1} ---")
             self.nav(*SCAN_POS)
+            self.arm_goto(TUCK, speed=0.9)
             boxes = self.detect_boxes()
             print(f"  detected {len(boxes)} boxes")
             if not boxes:
