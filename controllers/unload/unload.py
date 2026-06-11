@@ -35,7 +35,7 @@ ROBOT_Z = 0.103
 
 # FK-verified compact fold: out of the camera frustum, inside the footprint,
 # reachable from both the carry pose and the spawn pose
-TUCK = [0.0, -1.6, -2.9, -1.5, 1.57, 0.0]
+TUCK = [0.0, -1.6, -0.1, -0.5, 1.57, 0.0]
 
 V_MAX, VY_MAX = 0.7, 0.45
 NAV_TOL = 0.03
