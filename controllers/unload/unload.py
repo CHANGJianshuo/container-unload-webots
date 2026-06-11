@@ -400,6 +400,10 @@ class Rig:
     # ---------------- mission ----------------
     def run(self, max_cycles=8):
         print("[rig] start")
+        if os.environ.get("MOVIE"):
+            out = os.path.join(os.path.dirname(__file__), "..", "..", "media", "demo.mp4")
+            self.robot.movieStartRecording(out, 1280, 720, 0, 95, 2, False)
+            print("[rig] recording demo.mp4 (2x)")
         if os.environ.get("PROBE"):
             self.probe_signs()
         self.arm_goto(TUCK)
@@ -419,6 +423,10 @@ class Rig:
             if self.place(placed):
                 placed += 1
         print(f"=== DONE: {placed} boxes palletized ===")
+        if os.environ.get("MOVIE"):
+            self.robot.movieStopRecording()
+            self.step(100)   # let the encoder flush
+            print("[rig] movie saved")
         while True:
             self.step(50)
 

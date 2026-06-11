@@ -7,6 +7,12 @@ from the stack face, and palletizes them in layers.
 Result: **6/6 cartons palletized in two layers, fully autonomous**, mission
 self-terminates when the container is empty.
 
+![Demo](media/demo.gif)
+
+*(robot camera view inset top-left; full video: `media/demo_small.mp4`)*
+
+![CNN detection](media/cnn_detection.png)
+
 ## Hardware (simulation)
 
 | Component | Model |

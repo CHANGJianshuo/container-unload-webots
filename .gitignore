@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 controllers/unload/scan.png
 controllers/unload/scan_*.png
+media/demo.mp4
