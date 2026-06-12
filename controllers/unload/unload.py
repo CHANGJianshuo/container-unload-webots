@@ -336,6 +336,9 @@ class Rig:
         print(f"  place slot {slot_idx} (layer {layer}, y={sy})")
 
         self.nav(PLACE_STOP_X, sy, timeout=60.0)
+        if not self.vacuum.getPresence():
+            print("  box lost in transit, re-detecting")
+            return False
 
         # swing the held box over the top: pure shoulder-pan rotation at height,
         # so the box arcs well above the mast and chassis
@@ -355,6 +358,10 @@ class Rig:
             if self.tcp_target([sx, sy, sz + hover], [0, 0, -1]) is not None:
                 above = [sx, sy, sz + hover]
                 break
+        if not self.vacuum.getPresence():
+            print("  box lost during swing, re-detecting")
+            self.vacuum.turnOff()
+            return False
         if above is None:
             print("  place IK failed, releasing here")
             self.vacuum.turnOff()
@@ -521,6 +528,21 @@ class Rig:
             self.probe_signs()
         if os.environ.get("ABLATE"):
             self.lighting_ablation()
+        if os.environ.get("RAND"):
+            # randomized trial: jitter each carton column in depth, lateral
+            # offset and yaw (top box follows its column so the stack rests)
+            rng = np.random.RandomState(int(os.environ["RAND"]))
+            for i, y0 in enumerate([-0.3, 0.0, 0.3]):
+                dx = rng.uniform(-0.05, 0.05)
+                dy = rng.uniform(-0.02, 0.02)
+                th = rng.uniform(-0.1, 0.1)
+                for j, z in ((i, 0.125), (i + 3, 0.3765)):
+                    node = self.robot.getFromDef(f"B{j}")
+                    node.getField("translation").setSFVec3f([4.0 + dx, y0 + dy, z])
+                    node.getField("rotation").setSFRotation([0, 0, 1, th])
+                    node.resetPhysics()
+            print(f"[rand] seed {os.environ['RAND']}")
+            self.step(20)
         self.arm_goto(TUCK)
         self.calibrate_tcp()
         placed = 0

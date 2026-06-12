@@ -66,6 +66,15 @@ The SCD-trained Mask R-CNN holds 83–100% recall across a 16x luminosity
 range and adversarial sun angles with zero sim fine-tuning; confidence
 degrades gracefully (0.97 → 0.86). Raw numbers: `media/lighting_ablation.csv`.
 
+## Randomized robustness trials
+
+`RAND=<seed>` jitters every carton column in depth (±5cm), lateral offset
+(±2cm) and yaw (±0.1 rad) before the mission. **5/5 seeds completed 30/30
+boxes** at 1.27–1.54 boxes/min. Failure recovery is closed-loop: vacuum
+presence is checked through transport, so a dropped box is re-detected and
+re-picked instead of being silently lost (seed 3 recovered from two
+in-transit drops).
+
 ## Key engineering notes
 
 - **Kinematics from the proto, verified against ground truth.** The joint
