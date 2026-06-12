@@ -48,7 +48,12 @@ Viewpoint {
 }
 TexturedBackground {
 }
-TexturedBackgroundLight {
+DEF BGLIGHT TexturedBackgroundLight {
+}
+DEF SUN DirectionalLight {
+  direction 0 0 -1
+  intensity 0
+  castShadows FALSE
 }
 Floor {
   size 14 8
@@ -99,37 +104,37 @@ DEF WALL_BACK Solid {
 }
 
 # ---------------- cargo: 6 cartons, 2 layers ----------------
-CardboardBox {
+DEF B0 CardboardBox {
   translation 4.0 -0.3 0.125
   name "box 0"
   size 0.25 0.25 0.25
   mass 1
 }
-CardboardBox {
+DEF B1 CardboardBox {
   translation 4.0 0 0.125
   name "box 1"
   size 0.25 0.25 0.25
   mass 1
 }
-CardboardBox {
+DEF B2 CardboardBox {
   translation 4.0 0.3 0.125
   name "box 2"
   size 0.25 0.25 0.25
   mass 1
 }
-CardboardBox {
+DEF B3 CardboardBox {
   translation 4.0 -0.3 0.3765
   name "box 3"
   size 0.25 0.25 0.25
   mass 1
 }
-CardboardBox {
+DEF B4 CardboardBox {
   translation 4.0 0 0.3765
   name "box 4"
   size 0.25 0.25 0.25
   mass 1
 }
-CardboardBox {
+DEF B5 CardboardBox {
   translation 4.0 0.3 0.3765
   name "box 5"
   size 0.25 0.25 0.25

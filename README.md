@@ -4,8 +4,9 @@ Autonomous truck-container unloading: a mecanum mobile platform with a UR10e
 arm and vacuum gripper detects stacked cartons with Mask R-CNN, picks them
 from the stack face, and palletizes them in layers.
 
-Result: **6/6 cartons palletized in two layers, fully autonomous**, mission
-self-terminates when the container is empty.
+Result: **6/6 cartons palletized in two layers, fully autonomous** at
+**1.59 boxes/min** (226s sim), mission self-terminates when the container
+is empty.
 
 ![Demo](media/demo.gif)
 
@@ -44,6 +45,27 @@ PLACE  overhead pi-swing of the shoulder pan (box arcs above the mast),
        lower onto the pallet slot, release, layer-by-layer stacking
 ```
 
+## Lighting robustness (vision experiment)
+
+Detection scored against supervisor ground truth (6 cartons) under six
+lighting conditions — ambient luminosity sweep plus a directional sun for
+side/back light (`ABLATE=1` reproduces this):
+
+| Condition | Recall | Precision | 3D loc. error | Mean conf. |
+|---|---|---|---|---|
+| bright (2.0x) | 5/6 | 0.83 | 42 mm | 0.92 |
+| normal | **6/6** | **1.00** | 20 mm | 0.97 |
+| dim (0.35x) | 5/6 | 0.83 | 33 mm | 0.95 |
+| very dim (0.12x) | 5/6 | 0.83 | 15 mm | 0.88 |
+| side sun | 6/6 | 0.86 | 19 mm | 0.90 |
+| back sun | 5/6 | 0.83 | 14 mm | 0.86 |
+
+![Lighting ablation](media/lighting_ablation.png)
+
+The SCD-trained Mask R-CNN holds 83–100% recall across a 16x luminosity
+range and adversarial sun angles with zero sim fine-tuning; confidence
+degrades gracefully (0.97 → 0.86). Raw numbers: `media/lighting_ablation.csv`.
+
 ## Key engineering notes
 
 - **Kinematics from the proto, verified against ground truth.** The joint
@@ -70,6 +92,14 @@ webots --batch --minimize --mode=fast worlds/container.wbt   # headless-ish
 
 Controller python is configured in `controllers/unload/runtime.ini`.
 Detection overlays are saved as `controllers/unload/scan_*.png` each cycle.
+
+Modes (env vars): `MOVIE=1` records the mission to `media/demo.mp4`;
+`ABLATE=1` runs the lighting-robustness experiment; `PROBE=1` runs the
+kinematics ground-truth probe.
+
+Every arm motion is logged to `controllers/unload/traj.csv` — per-segment
+joint coordinates + TCP world position + sim timestamps. The mission
+prints throughput (boxes/min) on completion.
 
 ## Layout
 

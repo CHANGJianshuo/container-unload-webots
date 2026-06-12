@@ -3,3 +3,5 @@ __pycache__/
 controllers/unload/scan.png
 controllers/unload/scan_*.png
 media/demo.mp4
+controllers/unload/traj.csv
+controllers/unload/scan_*.png

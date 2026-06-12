@@ -129,6 +129,7 @@ class Rig:
         While the arm moves, the base actively holds its position — arm
         reaction forces otherwise push the free-rolling mecanum platform."""
         anchor = self.pos()
+        self._segment = getattr(self, "_segment", 0) + 1
         for m, qi in zip(self.arm_motors, q):
             m.setVelocity(speed)
             m.setPosition(float(qi))
@@ -140,6 +141,7 @@ class Rig:
             hy = max(-0.3, min(0.3, 2.5 * (anchor[1] - y)))
             self.drive(hx, hy, -2.0 * self.yaw())
             self.step()
+            self.log_traj()
             if np.max(np.abs(self.arm_joints() - np.asarray(q))) < 0.01:
                 done = True
                 break
@@ -147,6 +149,18 @@ class Rig:
         if not done:
             print(f"[arm] timeout, err={np.max(np.abs(self.arm_joints() - np.asarray(q))):.3f}")
         return done
+
+    def log_traj(self):
+        """Append (segment, sim time, joint coords, TCP world pos) to traj.csv —
+        the per-segment spatial-coordinates + timing record of every arm motion."""
+        if not hasattr(self, "_traj"):
+            self._traj = open(os.path.join(os.path.dirname(__file__), "traj.csv"), "w")
+            self._traj.write("segment,t,q1,q2,q3,q4,q5,q6,tcp_x,tcp_y,tcp_z\n")
+        q = self.arm_joints()
+        tcp = np.array([*self.pos(), ROBOT_Z]) + ARM_OFFSET + urk.fk(q)[0]
+        self._traj.write(f"{self._segment},{self.robot.getTime():.3f},"
+                         + ",".join(f"{v:.4f}" for v in q) + ","
+                         + ",".join(f"{v:.4f}" for v in tcp) + "\n")
 
     def tcp_target(self, world_pos, direction, x_max_world=None):
         """World-frame TCP target -> joint solution (heading assumed ~0).
@@ -333,12 +347,26 @@ class Rig:
             self.vacuum.turnOff()
             return False
 
-        above = [SLOT_X, sy, sz + 0.20]
-        if not self.arm_to(above, [0, 0, -1]):
+        # higher layers shrink the IK workspace: fall back to a lower hover
+        # and, if needed, pull the slot toward the robot (still on the pallet)
+        above = None
+        for hover, sx in ((0.20, SLOT_X), (0.12, SLOT_X),
+                          (0.20, SLOT_X + 0.12), (0.12, SLOT_X + 0.12)):
+            if self.tcp_target([sx, sy, sz + hover], [0, 0, -1]) is not None:
+                above = [sx, sy, sz + hover]
+                break
+        if above is None:
             print("  place IK failed, releasing here")
             self.vacuum.turnOff()
             return False
-        self.arm_to([SLOT_X, sy, sz], [0, 0, -1], speed=0.35)
+        # IK feasibility is pre-checked, so a failure here is a motion
+        # timeout — retry once slower before giving up
+        if not self.arm_to(above, [0, 0, -1]) and \
+                not self.arm_to(above, [0, 0, -1], speed=0.6):
+            print("  place approach blocked, releasing here")
+            self.vacuum.turnOff()
+            return False
+        self.arm_to([above[0], sy, sz], [0, 0, -1], speed=0.35)
         self.vacuum.turnOff()
         self.step(int(600 / self.dt))
         self.arm_to(above, [0, 0, -1], speed=0.8)
@@ -397,6 +425,91 @@ class Rig:
             self.arm_goto(zero, timeout=12.0)
         sys.exit(0)
 
+    # ---------------- lighting ablation (vision experiment) ----------------
+    def lighting_ablation(self):
+        """Detection robustness vs lighting: vary ambient luminosity and add a
+        directional sun (side / back light), score Mask R-CNN against
+        supervisor ground truth. Saves media/lighting_ablation.{png,csv}."""
+        import cv2
+        from cnn_detect import draw
+
+        conds = [
+            ("bright",   2.0, 0.0, (0, 0, -1)),
+            ("normal",   1.0, 0.0, (0, 0, -1)),
+            ("dim",      0.35, 0.0, (0, 0, -1)),
+            ("very dim", 0.12, 0.0, (0, 0, -1)),
+            ("side sun", 0.25, 1.6, (0, -1, -0.4)),
+            ("back sun", 0.25, 1.6, (-1, 0, -0.3)),
+        ]
+        bg = self.robot.getFromDef("BGLIGHT")
+        sun = self.robot.getFromDef("SUN")
+        gt = [np.array(self.robot.getFromDef(f"B{i}").getPosition())
+              for i in range(6)]
+
+        self.nav(*SCAN_POS)
+        self.arm_goto(TUCK)
+        self.rgb.enable(self.dt)
+        self.depth.enable(self.dt)
+
+        w, h = self.depth.getWidth(), self.depth.getHeight()
+        fov = self.depth.getFov()
+        fx = (w / 2.0) / np.tan(fov / 2.0)
+        cx, cy = w / 2.0, h / 2.0
+        cam_world = np.array([*self.pos(), ROBOT_Z]) + np.array([0.26, 0.0, 0.40])
+
+        panels, rows = [], []
+        for name, lum, sun_i, sun_dir in conds:
+            bg.getField("luminosity").setSFFloat(lum)
+            sun.getField("intensity").setSFFloat(sun_i)
+            sun.getField("direction").setSFVec3f(list(sun_dir))
+            self.step(15)
+
+            bgr = np.frombuffer(self.rgb.getImage(), np.uint8).reshape(h, w, 4)[:, :, :3].copy()
+            d = np.array(self.depth.getRangeImage(), dtype=np.float32).reshape(h, w)
+            dets = self.cnn.detect(bgr) if self.cnn else []
+
+            matched, errs, scores = set(), [], []
+            for mask, (u, v), score in dets:
+                md = d[mask]
+                md = md[np.isfinite(md) & (md > 0.2) & (md < 7.5)]
+                if len(md) < 30:
+                    continue
+                dm = float(np.median(md))
+                c = np.array([cam_world[0] + dm + BOX / 2,
+                              cam_world[1] - (u - cx) * dm / fx,
+                              cam_world[2] - (v - cy) * dm / fx])
+                dists = [np.linalg.norm(c - g) for g in gt]
+                j = int(np.argmin(dists))
+                if dists[j] < 0.15 and j not in matched:
+                    matched.add(j)
+                    errs.append(dists[j])
+                scores.append(score)
+
+            rec = len(matched) / len(gt)
+            prec = len(matched) / max(1, len(dets))
+            err_mm = 1000 * float(np.mean(errs)) if errs else float("nan")
+            sc = float(np.mean(scores)) if scores else float("nan")
+            rows.append((name, lum, sun_i, len(dets), rec, prec, err_mm, sc))
+            print(f"[ablate] {name:9s} lum={lum:.2f} sun={sun_i:.1f} "
+                  f"dets={len(dets)} recall={rec:.2f} prec={prec:.2f} "
+                  f"err={err_mm:.0f}mm score={sc:.2f}")
+
+            vis = draw(bgr, dets)
+            cv2.putText(vis, f"{name}  recall {len(matched)}/{len(gt)}",
+                        (10, h - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+            panels.append(vis)
+
+        grid = np.vstack([np.hstack(panels[:3]), np.hstack(panels[3:])])
+        media = os.path.join(os.path.dirname(__file__), "..", "..", "media")
+        cv2.imwrite(os.path.join(media, "lighting_ablation.png"),
+                    cv2.resize(grid, (0, 0), fx=0.5, fy=0.5))
+        with open(os.path.join(media, "lighting_ablation.csv"), "w") as f:
+            f.write("condition,luminosity,sun,detections,recall,precision,err_mm,mean_score\n")
+            for r in rows:
+                f.write(f"{r[0]},{r[1]},{r[2]},{r[3]},{r[4]:.3f},{r[5]:.3f},{r[6]:.1f},{r[7]:.3f}\n")
+        print("[ablate] saved media/lighting_ablation.png + .csv")
+        sys.exit(0)
+
     # ---------------- mission ----------------
     def run(self, max_cycles=8):
         print("[rig] start")
@@ -406,9 +519,12 @@ class Rig:
             print("[rig] recording demo.mp4 (2x)")
         if os.environ.get("PROBE"):
             self.probe_signs()
+        if os.environ.get("ABLATE"):
+            self.lighting_ablation()
         self.arm_goto(TUCK)
         self.calibrate_tcp()
         placed = 0
+        t0 = self.robot.getTime()
         for cycle in range(max_cycles):
             print(f"--- cycle {cycle + 1} ---")
             self.nav(*SCAN_POS)
@@ -422,7 +538,11 @@ class Rig:
                 continue
             if self.place(placed):
                 placed += 1
-        print(f"=== DONE: {placed} boxes palletized ===")
+        elapsed = self.robot.getTime() - t0
+        print(f"=== DONE: {placed} boxes palletized in {elapsed:.0f}s sim "
+              f"({placed / (elapsed / 60):.2f} boxes/min) ===")
+        if hasattr(self, "_traj"):
+            self._traj.flush()
         if os.environ.get("MOVIE"):
             self.robot.movieStopRecording()
             self.step(100)   # let the encoder flush
