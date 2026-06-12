@@ -90,6 +90,19 @@ in-transit drops).
 - Mecanum mixing and wheel contact properties come from the official Webots
   youBot model.
 
+## Evidence by role
+
+- **Vision**: Mask R-CNN carton segmentation (real-data trained, zero-shot
+  to sim), 3D localization from masked depth, lighting ablation with
+  ground-truth scoring (83–100% recall over 16x luminosity).
+- **Arm control**: proto-derived kinematics validated against ground truth
+  (5mm), LM-damped IK with workspace/collision filtering, per-segment joint
+  coordinates + timing exported to `traj.csv`, confined-space approach
+  gating against the carton face plane.
+- **Mobile base**: mecanum kinematics, PID navigation with heading hold,
+  active base position-hold against arm reaction forces, base-arm
+  coordination (base repositions per pick/place; throughput 1.5 boxes/min).
+
 ## Run
 
 ```bash
