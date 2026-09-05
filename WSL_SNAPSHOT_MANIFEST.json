@@ -1,0 +1,90 @@
+{
+  "source": "/home/chang/webots_unload",
+  "included": [
+    {
+      "path": ".gitignore",
+      "sha256": "fc02a522ed3751b38c887fea34e8865904365ed1526f21e19985d1d4efb27729",
+      "bytes": 150
+    },
+    {
+      "path": "README.md",
+      "sha256": "6d99816a352faea7b766e985e292700cb0bd9e8924311624388b1309b6f6c176",
+      "bytes": 6000
+    },
+    {
+      "path": "controllers/unload/runtime.ini",
+      "sha256": "29dd16feaa6a1e21bfe5b471036177ab72717e5aef98c38fcc500ad4623f9388",
+      "bytes": 55
+    },
+    {
+      "path": "controllers/unload/unload.py",
+      "sha256": "1d05128ead5ad7bbcaac43863868f5a5e377cc446c8be26e5d793985ae510012",
+      "bytes": 23469
+    },
+    {
+      "path": "lib/cnn_detect.py",
+      "sha256": "9fa85b1e42962f43e2b686c14f9504bc691f7264ad39ab4e15a3b55193c2ebc7",
+      "bytes": 1773
+    },
+    {
+      "path": "lib/grid_planner.py",
+      "sha256": "7bd192822cefb2100520ff3895acda7290955d9c7aa9678e31764b79a42def0c",
+      "bytes": 3424
+    },
+    {
+      "path": "lib/mecanum.py",
+      "sha256": "fb5dd7f8b855528cbd5515f9a274f506c89d67ac34f1927c7197ee99098a21bc",
+      "bytes": 602
+    },
+    {
+      "path": "lib/ur_kinematics.py",
+      "sha256": "ce7511f85a671bbaa8de5ed522ed2d50985a1415df6a05583190356d7dda37e5",
+      "bytes": 6666
+    },
+    {
+      "path": "media/cnn_detection.png",
+      "sha256": "b58d3bf19e9248d588dcc60b68db2ab4cdb00ecef69b642f048b06b1c75e63d9",
+      "bytes": 183560
+    },
+    {
+      "path": "media/demo.gif",
+      "sha256": "c18c613624470298b1e08e8ab53cf798f880f2aade449307b3a8c290efab0c34",
+      "bytes": 4304019
+    },
+    {
+      "path": "media/demo_small.mp4",
+      "sha256": "1fd2cda10cb8a8a1e8cb8ae5e1697b0e1d719fd4f36a239c972699d52343e232",
+      "bytes": 4108842
+    },
+    {
+      "path": "media/lighting_ablation.csv",
+      "sha256": "4bd0cc45aaecc62e5af0f23e9f8f0d35a76e923da67f94504fd8067deb2cea5c",
+      "bytes": 318
+    },
+    {
+      "path": "media/lighting_ablation.png",
+      "sha256": "40a48a6c933b165dd27f3e6dd9af9e9a9b70f8ef0c9b517ba68c25a17ee1cda0",
+      "bytes": 313128
+    },
+    {
+      "path": "protos/UR10eArm.proto",
+      "sha256": "64e7a8a6372de31012e4eb05e6f53003b599c65c8af926cc7f9c26ec501a8de6",
+      "bytes": 34546
+    },
+    {
+      "path": "worlds/.container.wbproj",
+      "sha256": "258008bcfdd7ef899e3b274a4d99fc04cf09b138892ccc62cb8b4aa301550d72",
+      "bytes": 787
+    },
+    {
+      "path": "worlds/container.wbt",
+      "sha256": "2f0628782d891a43eb307b321af439f606b24735046aa97c3685a2f43254ed74",
+      "bytes": 6355
+    }
+  ],
+  "excluded": [],
+  "original_head": "1b03a591942c029c9400b431aa20a0cbe9dd86be",
+  "original_branch": "main",
+  "kind": "workspace snapshot, not a build/runtime/database backup",
+  "validation": "secret scan and file hashes only; existing application changes not functionally validated here"
+}
